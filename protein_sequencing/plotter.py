@@ -144,9 +144,11 @@ class Plotter:
 
     def get_position_with_offset(self, position, isoform):
         """Return the position in the rendering index based on sequence position and isoform."""
+        # index_end is set to index_start + exon length, so the difference already is the exon length, i.e. the same
+        # offset that is used when the exon regions are drawn
         if isoform == "exon2":
             position += (
-                self.EXON_1_OFFSET["index_end"] - self.EXON_1_OFFSET["index_start"] + 1
+                self.EXON_1_OFFSET["index_end"] - self.EXON_1_OFFSET["index_start"]
             )
         elif position > max(
             self.EXON_1_OFFSET["index_end"], self.EXON_2_OFFSET["index_end"]
@@ -156,10 +158,10 @@ class Plotter:
                     f"Position {position} is out of range for isoform {isoform}"
                 )
             exon_1_length = (
-                self.EXON_1_OFFSET["index_end"] - self.EXON_1_OFFSET["index_start"] + 1
+                self.EXON_1_OFFSET["index_end"] - self.EXON_1_OFFSET["index_start"]
             )
             exon_2_length = (
-                self.EXON_2_OFFSET["index_end"] - self.EXON_2_OFFSET["index_start"] + 1
+                self.EXON_2_OFFSET["index_end"] - self.EXON_2_OFFSET["index_start"]
             )
             position += max(exon_1_length, exon_2_length)
 
