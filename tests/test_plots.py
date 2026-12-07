@@ -139,6 +139,7 @@ def test_bar_plot_selected_groups(style):
         if rect.name == "group-label"
     }
     assert groups == {"old"}
+    assert plot_result.shown_groups == ["old"]
     assert any("missing" in warning for warning in plot_result.warnings)
     with pytest.raises(ValueError, match="Groups with samples"):
         plot("gfap", "bar", style, BarConfig(groups=("Old",)))
@@ -153,10 +154,14 @@ def test_details_plot_merges_groups(style):
     config = DetailsConfig(
         groups=(GroupStyle("all", ("clean", "old", "exon", "fail"), "#123456"),)
     )
-    figure = plot("gfap", "details", style, config).figure
-    assert {rect.text for rect in text_rects(figure) if rect.name == "group-label"} == {
-        "all"
+    plot_result = plot("gfap", "details", style, config)
+    labels = {
+        rect.text
+        for rect in text_rects(plot_result.figure)
+        if rect.name == "group-label"
     }
+    assert labels == {"all"}
+    assert plot_result.shown_groups == ["all"]
 
 
 def test_details_plot_threshold(style):

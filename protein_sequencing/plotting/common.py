@@ -22,11 +22,14 @@ UNPLOTTED_MODIFICATIONS_WARNING = (
 
 @dataclass
 class PlotResult:
-    """A finished plot, the warnings that came up while creating it and the modification sites it shows."""
+    """A finished plot, the warnings that came up while creating it, the modification sites it shows and the groups
+    of samples it shows them for (in the order they are drawn, empty for the overview plot).
+    """
 
     figure: go.Figure
     warnings: list[str] = field(default_factory=list)
     plotted_sites: list[ModificationSite] = field(default_factory=list)
+    shown_groups: list[str] = field(default_factory=list)
 
 
 def plottable_sites(

@@ -205,7 +205,9 @@ def create_details_plot(
     heatmaps = [_reindexed(heatmap, groups) for heatmap in heatmaps]
 
     _Layout(canvas, protein, spans, style, config, groups, heatmaps, ptm_sites).draw()
-    return PlotResult(canvas.figure(), warnings, ptm_sites)
+    return PlotResult(
+        canvas.figure(), warnings, ptm_sites, [group.name for group in groups]
+    )
 
 
 def _shown_groups(

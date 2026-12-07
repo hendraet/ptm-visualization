@@ -176,7 +176,7 @@ def create_bar_plot(
                 frequencies.loc[group],
             )
 
-    return PlotResult(canvas.figure(), warnings, relevant)
+    return PlotResult(canvas.figure(), warnings, relevant, groups)
 
 
 def _shown_groups(
