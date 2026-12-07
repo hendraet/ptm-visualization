@@ -13,6 +13,16 @@ from protein_sequencing.plotter import Plotter
 MOD_FILE_HEADER_ROWS = 3
 # Space between the percentage tick labels and the rotated group label left of them.
 GROUP_LABEL_GAP = 4
+# Leader lines from a PTM site to its label are drawn as elbows: a stem leaving the sequence, a segment running
+# parallel to the sequence at a per-line distance ("level") and a final stem up to the label. These constants control
+# the distance of the lowest level from the sequence, the spacing between levels and the space between the highest
+# level and the label stems.
+LINE_STEM_BASE = 4
+LINE_LEVEL_SPACING = 3
+LINE_TOP_MARGIN = 8
+# The leader lines may take at most this fraction of the figure height (perpendicular to the sequence); if more levels
+# are needed, the level spacing is reduced accordingly.
+MAX_LINE_AREA_FRACTION = 0.25
 
 
 class BarPlotter(Plotter):
@@ -47,6 +57,92 @@ class BarPlotter(Plotter):
                 positions_b.append(aa_position)
 
         return positions_a, positions_b
+
+    def get_line_endpoints(
+        self, aa_position: int, isoform: str, slot: int, bar_width: int
+    ) -> tuple[float, float]:
+        """Coordinates along the sequence axis where the leader line of a site leaves the sequence (source) and where
+        it meets the bar slot of the site (target)."""
+        position = self.get_position_with_offset(aa_position, isoform)
+        if self.FIGURE_ORIENTATION == 0:
+            source = position * self.PIXELS_PER_AA + self.SEQUENCE_OFFSET
+            target = self.get_width() - (slot * bar_width + bar_width // 2)
+        else:
+            source = self.get_height() - (
+                position * self.PIXELS_PER_AA + self.SEQUENCE_OFFSET
+            )
+            target = slot * bar_width + bar_width // 2
+        source = self.offset_line_for_exon(
+            source, aa_position, self.FIGURE_ORIENTATION, isoform
+        )
+        return source, target
+
+    @staticmethod
+    def assign_line_levels(lines: list[tuple[object, float, float]]) -> dict:
+        """Assign each leader line a level, i.e. the distance from the sequence at which it runs parallel to it.
+
+        `lines` holds (key, source, target) tuples, source and target being coordinates along the sequence axis. Since
+        sources and targets are ordered the same way, two lines can only cross if they run in the same direction and
+        their spans overlap. For lines running towards smaller coordinates, the one starting further out has to run
+        further away from the sequence (otherwise its parallel segment crosses the other one's stem), and vice versa
+        for lines running towards larger coordinates. Levels are assigned as longest chains of such overlaps, so that
+        as few levels as possible are used. Lines that go straight up get level 0.
+        """
+        levels = {}
+        ordered = sorted(lines, key=lambda line: (line[1], line[2]))
+
+        decreasing = [line for line in ordered if line[2] < line[1]]
+        for i, (key, source, target) in enumerate(decreasing):
+            overlapping = [
+                levels[other_key]
+                for other_key, other_source, _ in decreasing[:i]
+                if other_source >= target
+            ]
+            levels[key] = max(overlapping) + 1 if overlapping else 0
+
+        increasing = [line for line in ordered if line[2] > line[1]][::-1]
+        for i, (key, source, target) in enumerate(increasing):
+            overlapping = [
+                levels[other_key]
+                for other_key, other_source, _ in increasing[:i]
+                if other_source <= target
+            ]
+            levels[key] = max(overlapping) + 1 if overlapping else 0
+
+        for key, source, target in ordered:
+            levels.setdefault(key, 0)
+        return levels
+
+    def get_line_levels(
+        self,
+        modification_sites_all: dict[int, list[tuple[str, str, str, str]]],
+        modification_sites_relevant: dict[int, list[tuple[str, str, str, str]]],
+        bar_width: int,
+    ) -> dict:
+        """Levels of all leader lines drawn for one group, keyed by aa position and modification site."""
+        lines = []
+        slot = 0
+        # same iteration order as add_bar_plot, so that the slots match the bar positions
+        for aa_position in sorted(modification_sites_all.keys(), reverse=True):
+            for modification_site in modification_sites_all[aa_position]:
+                if modification_site in modification_sites_relevant[aa_position]:
+                    source, target = self.get_line_endpoints(
+                        aa_position, modification_site[3], slot, bar_width
+                    )
+                    lines.append(((aa_position, modification_site), source, target))
+                slot += 1
+        return self.assign_line_levels(lines)
+
+    def get_line_level_spacing(self, max_level: int) -> float:
+        """Spacing between line levels, reduced if the lines would take up too much space otherwise."""
+        if max_level == 0:
+            return LINE_LEVEL_SPACING
+        max_line_area = (
+            self.get_height() * MAX_LINE_AREA_FRACTION
+            - LINE_STEM_BASE
+            - LINE_TOP_MARGIN
+        )
+        return max(1, min(LINE_LEVEL_SPACING, max_line_area / max_level))
 
     def get_tick_label_space(self) -> int:
         """Width taken up left of the bars by the percentage tick labels of the y-axis."""
@@ -85,6 +181,8 @@ class BarPlotter(Plotter):
         group_positions: list,
         bar_plot_width: int,
         label_plot_height: int,
+        line_levels: dict,
+        line_level_spacing: float,
     ) -> go.Figure:
         """Add bar plot to sequence plot."""
         # TODO: when plotting complex figures, most time is spent in this function (not even sub-functions)
@@ -95,9 +193,7 @@ class BarPlotter(Plotter):
         ), f"Too many bars to plot! Bar width: {bar_width} < FONT_SIZE: {self.FONT_SIZE}."
         bar_plot_margin = self.FONT_SIZE
 
-        height_offset = 0
         modifications_visited = 0
-        positions_visited = 0
         relevant_groups = [
             g
             for g in self.plot_config.BAR_GROUPS.keys()
@@ -113,29 +209,29 @@ class BarPlotter(Plotter):
                     modifications_visited += 1
                     continue
                 label, modification_type, _, isoform = modification_site
+                source, target = self.get_line_endpoints(
+                    aa_position, isoform, modifications_visited, bar_width
+                )
+                # distance from the sequence at which the line runs parallel to it, see assign_line_levels
+                line_offset = (
+                    LINE_STEM_BASE
+                    + line_levels[(aa_position, modification_site)] * line_level_spacing
+                )
                 if self.FIGURE_ORIENTATION == 0:
-                    # x position for protein sequence
-                    position = self.get_position_with_offset(aa_position, isoform)
-                    x_0_line = position * self.PIXELS_PER_AA + self.SEQUENCE_OFFSET
-                    x_0_line = self.offset_line_for_exon(
-                        x_0_line, aa_position, self.FIGURE_ORIENTATION, isoform
-                    )
-                    # x position for bar plot
-                    x_1_line = self.get_width() - (
-                        modifications_visited * bar_width + bar_width // 2
-                    )
+                    # x positions for protein sequence and bar plot
+                    x_0_line, x_1_line = source, target
                     y_0_line = (
                         self.SEQUENCE_BOUNDARIES["y1"]
                         if above == "A"
                         else self.SEQUENCE_BOUNDARIES["y0"]
                     )
-                    y_1_line = y_0_line + group_direction * height_offset
+                    y_1_line = y_0_line + group_direction * line_offset
+                    y_2_line = y_1_line
                     y_3_line = (
                         y_0_line
                         + label_plot_height * group_direction
                         - (self.get_label_length(label) + 10) * group_direction
                     )
-                    y_2_line = y_3_line - 10 * group_direction
                     y_label = (
                         y_3_line
                         + (self.get_label_length(label) // 2 + 5) * group_direction
@@ -203,26 +299,19 @@ class BarPlotter(Plotter):
                             fillcolor=self.MODIFICATIONS[modification_type][1],
                         )
                 else:
-                    position = self.get_position_with_offset(aa_position, isoform)
-                    y_0_line = self.get_height() - (
-                        position * self.PIXELS_PER_AA + self.SEQUENCE_OFFSET
-                    )
-                    y_0_line = self.offset_line_for_exon(
-                        y_0_line, aa_position, self.FIGURE_ORIENTATION, isoform
-                    )
-                    y_1_line = modifications_visited * bar_width + bar_width // 2
+                    y_0_line, y_1_line = source, target
                     x_0_line = (
                         self.SEQUENCE_BOUNDARIES["x1"]
                         if above == "A"
                         else self.SEQUENCE_BOUNDARIES["x0"]
                     )
-                    x_1_line = x_0_line + group_direction * height_offset
+                    x_1_line = x_0_line + group_direction * line_offset
+                    x_2_line = x_1_line
                     x_3_line = (
                         x_0_line
                         + label_plot_height * group_direction
                         - (self.get_label_length(label) + 10) * group_direction
                     )
-                    x_2_line = x_3_line - 10 * group_direction
                     x_label = (
                         x_3_line
                         + (self.get_label_length(label) // 2 + 5) * group_direction
@@ -290,11 +379,6 @@ class BarPlotter(Plotter):
                         )
 
                 modifications_visited += 1
-            positions_visited += 1
-            if positions_visited >= len(modification_sites_relevant) // 2:
-                height_offset -= 2
-            else:
-                height_offset += 2
 
         max_lines = max(value.count("<br>") + 1 for value in relevant_groups)
         if self.FIGURE_ORIENTATION == 0:
@@ -619,8 +703,6 @@ class BarPlotter(Plotter):
 
     def create_bar_plot(self):
         """Main function to create bar plot."""
-        # TODO: there is an issue somewhere here that label line look misplaced because parts of them are hidden behind
-        #  the sequence. This seems to happen when there are too a lot of modifications to plot (e.g. for Tau5 vs Tau8)
         messages = []
 
         all_positions, relevant_positions, df = self.filter_relevant_modification_sites(
@@ -672,10 +754,33 @@ class BarPlotter(Plotter):
         highest_position = (
             positions_a[-1] if group_size_a > group_size_b else positions_b[-1]
         )
+        line_levels = {
+            group_label: (
+                self.get_line_levels(
+                    group_all,
+                    group_relevant,
+                    bar_plot_width // len(group_positions),
+                )
+                if len(group_positions) > 0
+                else {}
+            )
+            for group_label, group_all, group_relevant, group_positions in [
+                ("A", above_all, above_relevant, positions_a),
+                ("B", below_all, below_relevant, positions_b),
+            ]
+        }
+        max_level = max(
+            [level for levels in line_levels.values() for level in levels.values()],
+            default=0,
+        )
+        line_level_spacing = self.get_line_level_spacing(max_level)
+        # Leader lines (up to the highest level plus the stem up to the label), label and space below the bars
         label_plot_height = (
-            max(group_size_a, group_size_b)
+            LINE_STEM_BASE
+            + max_level * line_level_spacing
+            + LINE_TOP_MARGIN
             + self.get_label_length(f"X{highest_position}")
-            + 30
+            + 10
         )
 
         for group_label, group_all, group_relevant, group_positions in [
@@ -701,6 +806,8 @@ class BarPlotter(Plotter):
                 group_positions=group_positions,
                 bar_plot_width=bar_plot_width,
                 label_plot_height=label_plot_height,
+                line_levels=line_levels[group_label],
+                line_level_spacing=line_level_spacing,
             )
 
         self.finalize_plotting(
