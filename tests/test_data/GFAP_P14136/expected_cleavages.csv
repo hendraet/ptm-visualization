@@ -1,4 +1,10 @@
-ID,Group,1_general,7-9_general,14_general,35_general,148_general,156_general,417_exon2
-,,Non-Tryptic,Non-Tryptic,Non-Tryptic,Non-Tryptic,Non-Tryptic,Non-Tryptic,Non-Tryptic
-,,1,7-9,14,35,148,156,417
-,,general,general,general,general,general,general,exon2
+ID,Group,7-8_general,14_general,35_general,147_general,156_general,417_exon2
+,,Non-Tryptic,Non-Tryptic,Non-Tryptic,Non-Tryptic,Non-Tryptic,Non-Tryptic
+,,7-8,14,35,147,156,417
+,,general,general,general,general,general,exon2
+clean_1,,0.5,1.0,1.0,0.0,1.0,0.0
+clean_2,,0.5,0.0,0.0,0.0,1.0,0.0
+exon_1,,0.0,0.0,0.0,0.0,0.0,1.0
+fail_3,,0.0,0.0,0.0,0.0,0.0,0.0
+old_1,,0.0,0.0,0.0,1.0,1.0,0.0
+old_2,,0.5,1.0,0.0,0.0,0.0,0.0
