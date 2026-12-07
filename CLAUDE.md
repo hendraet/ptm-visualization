@@ -4,46 +4,47 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Commands
 
-All commands run from the repo root.
+All commands run from the repo root (modules use absolute `protein_sequencing.*` / `tests.*` imports).
 
-- Install deps: `poetry install`
-- Make Clustal Omega executable (one-time, Linux): `chmod +x protein_sequencing/clustal-omega/clustalo-1.2.4-Ubuntu-x86_64`
-- Run tests: `poetry run python -m pytest tests/test_max_quant_preprocessor.py`
-- Run a single test: `poetry run python -m pytest tests/test_max_quant_preprocessor.py::test_malformed_fasta`
-- Generate a plot: `poetry run python -m protein_sequencing.plots -p {bar|details|overview} -f PATH/TO/FASTA [-o OUTPUT]`
-- Run a preprocessor: `poetry run python -m protein_sequencing.data_preprocessing.preprocessor -p {ma|pp|mq|ms}`
-
-Use `python -m`, not `python protein_sequencing/plots.py` — the modules use absolute `protein_sequencing.*` imports and only resolve with the repo root on `sys.path`. Tests likewise import `tests.*` and `protein_sequencing.*` as packages, so they must be invoked from the root.
+- Install deps: `poetry install`; make Clustal Omega executable once: `chmod +x protein_sequencing/clustal-omega/clustalo-1.2.4-Ubuntu-x86_64`
+- Tests: `python -m pytest tests`; single test: `python -m pytest tests/test_plots.py::test_name`
+- Preprocess: `python -m protein_sequencing preprocess {maxquant,msfragger,proteinpilot,mascot} -f FASTA -i INPUT -o PREFIX`
+- Plot: `python -m protein_sequencing plot {overview,bar,details} -f FASTA -r PREFIX [-c CONFIG] [-pc PLOT_CONFIG] [--regions-file CSV] -o out.png|.html`
+- Regenerate fixtures after an intended preprocessing change: `python -m tests.regenerate_expected_results`, then review the diff
+- Format: `python -m isort --profile black protein_sequencing tests && python -m black protein_sequencing tests`
 
 ## Architecture
 
-This is a two-stage pipeline that visualizes post-translational modifications (PTMs) and cleavages on protein sequences.
+A two-stage pipeline with a typed API (used directly by PROTzilla, `backend/protzilla/data_analysis/ptm_visualization/`).
 
-**Stage 1 — Preprocessors** (`protein_sequencing/data_preprocessing/`) parse mass-spec search-engine output and emit CSV files (`<output>/result_<tool>_mods.csv` and `result_<tool>_cleavages.csv`). One preprocessor class per tool — `MaxQuantPreprocessor`, `MascotPreprocessor`, `ProteinPilotPreprocessor`, `MSFraggerPreprocessor` — all dispatched via `data_preprocessing/preprocessor.py`. Shared logic lives in `preprocessor_helper.py`. MaxQuant is the actively maintained/tested path; the others are older.
+**Protein model** (`protein.py`, `alignment.py`): `Protein.from_fasta` reads all isoforms, aligns them with the bundled
+Clustal Omega (`alignment.align`), moves gaps to where they maximise identity with the longest isoform
+(`shift_gaps`), and finds at most one alternative exon (two variants of equal position, a substitution in the
+alignment). Positions are `SequencePosition(position, Segment)`: GENERAL positions are numbered in the longest isoform,
+EXON_1/EXON_2 positions in the isoforms of the respective variant. `Protein.locate` maps an isoform index to it.
 
-**Stage 2 — Plotters** (`protein_sequencing/`) read those CSVs and render Plotly figures. `Plotter` (`plotter.py`) is the base class handling sequence/region/exon layout and pixel math; `BarPlotter`, `DetailsPlotter`, `OverviewPlotter` subclass it. Dispatched via `plots.py`.
+**Regions** (`regions.py`): `Region(name, end, group, short_name)`; `region_spans` validates them against the protein
+and splits them per segment.
 
-**Constructors do the work.** Both preprocessor and plotter classes run the entire pipeline as a side effect of `__init__` — instantiating the class writes the output files. There is no separate `.run()`.
+**Preprocessing** (`preprocessing/`): each search engine parser emits `PeptideObservation`s; `core.build_result` turns
+them into a `PreprocessingResult` (sample groups, boolean modification matrix, cleavage frequency matrix with
+`ModificationSite` / `CleavageSite` columns), which reads and writes the CSV format the plots and PROTzilla share.
 
-### Configuration
+**Plotting** (`plotting/`): all three plots draw on a `Canvas` in a logical frame — `u` along the sequence, `v` across
+it, side A at +v — which maps to horizontal or vertical figures, so layout code never branches on orientation.
+`SequenceTrack` maps positions to `u`. Labels are spread with isotonic regression (`label_placement.spread`) or put on
+levels (`assign_line_levels`, `stagger`). Text is measured with Helvetica metrics (`text.py`, within 1 px of Kaleido).
+Figures that cannot fit their content raise `PlotTooSmallError` instead of drawing overlapping elements. Plots return a
+`PlotResult(figure, warnings, plotted_sites)`.
 
-Behavior is driven entirely by Python config modules under `configs/`, loaded by name with `importlib.import_module(...)`. Two config kinds are passed to every entry point:
-
-- A **general config** (`default_config.py`) — `REGIONS`, `MODIFICATIONS`, `INCLUDED_MODIFICATIONS`, figure dimensions, `OUTPUT_FOLDER`, `MIN_EXON_LENGTH`.
-- A **stage-specific config** — `preprocessor_config.py` (FASTA path, thresholds) or `default_{bar,details,overview}.py` (plot tuning). `max_quant_*.py` are MaxQuant-specific variants.
-
-`REGIONS` is a list of `(name, end_position, group, abbreviation)` tuples that must collectively span the full protein length, or the preprocessor raises a length-mismatch `ValueError`.
-
-### Sequence alignment and exons
-
-`uniprot_align.py` aligns FASTA isoforms with the bundled Clustal Omega binary (platform-specific binaries under `clustal-omega/`; single-isoform files skip alignment). `exon_helper.py` detects alternative/cassette exons. Exon handling is the main source of complexity: it threads through `Plotter._create_plot` (region/pixel layout, `region_plot_type` 0–5) and the preprocessors' offset math (`calculate_exon_offset`, `get_isoform_for_offset`). When changing exon logic, check both layers.
-
-### Metadata / groups
-
-Preprocessors optionally take a `metadata_df` + `metadata_column` to split modifications into experimental groups (e.g. AD vs. control), producing per-group columns in the output CSVs. Sample names in the evidence file must all be present in the metadata file.
+**Configuration** (`config.py`): converts the legacy Python config modules in `configs/` (`default_config`,
+`default_{overview,bar,details}`, `max_quant_*`) to `PlotStyle`, `OverviewConfig`, `BarConfig` and `DetailsConfig`.
 
 ## Testing
 
-`tests/test_max_quant_preprocessor.py` is the current suite — it runs `MaxQuantPreprocessor` against fixtures in `tests/test_data/` (GFAP, TAU, SATB1 proteins) and compares the CSVs in `tests/output/` against checked-in `expected_*.csv` files. Test configs live in `tests/configs/`. `tests/preprocessor_tests.py` is an older suite for the other preprocessors.
-
-To regenerate expected fixtures after an intentional output change, compare against `tests/output/result_max_quant_*.csv` produced by a test run before overwriting the `expected_*` files.
+- `test_plots.py` renders every plot for every dataset, orientation and several sizes and checks readability
+  geometrically (`tests/geometry.py`: nothing out of bounds, no overlapping text, no crossing leader lines).
+- `test_preprocessing.py` compares MaxQuant results with `tests/test_data/*/expected_*.csv` and checks every site
+  against the FASTA; synthetic proteins cover cleavage numbering and denominators.
+- `test_protein.py`, `test_layout.py`, `test_parsers.py`, `test_cli.py` cover alignment/exons, regions/track/label
+  placement, the other search engines and the configuration/CLI.
