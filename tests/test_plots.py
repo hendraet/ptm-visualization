@@ -15,6 +15,7 @@ from protein_sequencing.plotting.style import (
     BarConfig,
     ColorScale,
     DetailsConfig,
+    GroupLegend,
     GroupStyle,
     Orientation,
     Side,
@@ -143,6 +144,65 @@ def test_bar_plot_selected_groups(style):
     assert any("missing" in warning for warning in plot_result.warnings)
     with pytest.raises(ValueError, match="Groups with samples"):
         plot("gfap", "bar", style, BarConfig(groups=("Old",)))
+
+
+@pytest.mark.parametrize("name", DATASETS)
+def test_bar_plot_spreads_the_bars_over_the_whole_length(name, style):
+    figure = plot(name, "bar", style).figure
+    grid = polylines(figure, "grid-line")
+    grid_start = min(x for line in grid for x, _ in line)
+    grid_end = max(x for line in grid for x, _ in line)
+    bars = [rect for rect in shape_rects(figure) if rect.name == "bar"]
+    # Whatever part of the sequence the sites are in, the first and last bars sit at both ends of the grid
+    slot = (grid_end - grid_start) / max(len(bars) // len(result(name).groups), 1)
+    assert min(bar.x0 for bar in bars) - grid_start < slot
+    assert grid_end - max(bar.x1 for bar in bars) < slot
+
+
+@pytest.mark.parametrize("orientation", list(Orientation), ids=lambda o: o.value)
+def test_bar_plot_colors_groups(style, orientation):
+    style = replace(style, orientation=orientation)
+    colors = {"clean": "#00AA00", "old": "#0000AA"}
+    config = BarConfig(
+        group_colors=colors,
+        group_legend=GroupLegend("Condition", (("healthy", "#00AA00"),)),
+    )
+    figure = plot("gfap", "bar", style, config).figure
+    assert_readable(figure)
+    labels = {
+        annotation.text: annotation.font.color
+        for annotation in figure.layout.annotations
+        if annotation.name == "group-label"
+    }
+    assert labels == {
+        "clean": "#00AA00",
+        "old": "#0000AA",
+        "exon": "black",
+        "fail": "black",
+    }
+    fills = {
+        shape.fillcolor
+        for shape in figure.layout.shapes
+        if shape.name == "bar" and shape.fillcolor
+    }
+    # Bars of colored groups take the group color, the others keep the color of their modification type
+    assert {"#00AA00", "#0000AA"} <= fills
+    assert fills - {"#00AA00", "#0000AA"}
+    legend = next(a for a in figure.layout.annotations if a.name == "legend")
+    assert "<b>Condition</b>" in legend.text
+    assert '<span style="color:#00AA00">healthy</span>' in legend.text
+
+
+@pytest.mark.parametrize("orientation", list(Orientation), ids=lambda o: o.value)
+def test_details_plot_shows_group_legend(style, orientation):
+    style = replace(style, orientation=orientation)
+    config = DetailsConfig(
+        group_legend=GroupLegend("Condition", (("healthy", "#00AA00"),))
+    )
+    figure = plot("gfap", "details", style, config).figure
+    assert_readable(figure)
+    legend = next(a for a in figure.layout.annotations if a.name == "group-legend")
+    assert "<b>Condition</b>" in legend.text
 
 
 def test_bar_plot_only_shows_sites_detected_in_the_shown_groups(style):

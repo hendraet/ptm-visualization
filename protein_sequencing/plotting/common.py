@@ -6,7 +6,7 @@ import plotly.graph_objects as go
 
 from protein_sequencing.plotting.canvas import Box, Canvas, PlotTooSmallError
 from protein_sequencing.plotting.sequence_track import SequenceTrack, terminus_extent
-from protein_sequencing.plotting.style import PlotStyle
+from protein_sequencing.plotting.style import GroupLegend, PlotStyle
 from protein_sequencing.preprocessing.result import (
     ModificationSite,
     PreprocessingResult,
@@ -48,17 +48,40 @@ def plottable_sites(
     return sites, warnings
 
 
-def legend_text(sites: list[ModificationSite], style: PlotStyle) -> str | None:
-    """Title and colored names of the modification types of the sites, in the order of the settings."""
+def legend_text(
+    sites: list[ModificationSite],
+    style: PlotStyle,
+    group_legend: GroupLegend | None = None,
+) -> str | None:
+    """Title and colored names of the modification types of the sites, in the order of the settings, followed by the
+    legend of the group colors, if any."""
     shown_types = {site.modification for site in sites}
     entries = {}
     for modification, modification_style in style.modifications.items():
         if modification in shown_types:
             entries.setdefault(modification_style.name, modification_style.color)
-    if not entries:
+    sections = []
+    if entries:
+        sections.append(_legend_section(style.legend_title, list(entries.items())))
+    group_section = group_legend_text(group_legend)
+    if group_section:
+        sections.append(group_section)
+    if not sections:
         return None
-    lines = [f"<b>{style.legend_title}</b>"] + [
-        f'<span style="color:{color}">{name}</span>' for name, color in entries.items()
+    # An empty line separates the sections
+    return "<br><br>".join(sections)
+
+
+def group_legend_text(group_legend: GroupLegend | None) -> str | None:
+    """Title and colored names of the legend of the group colors."""
+    if group_legend is None or not group_legend.entries:
+        return None
+    return _legend_section(group_legend.title, list(group_legend.entries))
+
+
+def _legend_section(title: str, entries: list[tuple[str, str]]) -> str:
+    lines = [f"<b>{title}</b>"] + [
+        f'<span style="color:{color}">{name}</span>' for name, color in entries
     ]
     return "<br>".join(lines)
 

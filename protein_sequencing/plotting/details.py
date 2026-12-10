@@ -26,6 +26,7 @@ from protein_sequencing.plotting.canvas import (
 from protein_sequencing.plotting.common import (
     PlotResult,
     draw_legend,
+    group_legend_text,
     legend_text,
     make_track,
     plottable_sites,
@@ -326,8 +327,18 @@ class _Layout:
             max(canvas.text_extent(group.name, Direction.U).du for group in groups)
             + 2 * TEXT_PADDING
         )
+        # The legend of the group colors is placed with the color scale of the last heatmap, since the space next
+        # to the sequence is needed for the legend of the modification types
+        self.group_legend = group_legend_text(config.group_legend) if heatmaps else None
+        self.group_legend_extent = (
+            canvas.text_extent(self.group_legend, canvas.screen_horizontal)
+            if self.group_legend
+            else None
+        )
+        self.group_legend_side = heatmaps[-1].side if self.group_legend else None
         self.color_bar_du = max(
-            (self._color_bar_size(heatmap.legend_title).du for heatmap in heatmaps),
+            [self._color_bar_size(heatmap.legend_title).du for heatmap in heatmaps]
+            + ([self.group_legend_extent.du] if self.group_legend else []),
             default=0,
         )
         self.columns_start = max(self.group_du, legend_du) + TEXT_PADDING
@@ -447,7 +458,7 @@ class _Layout:
             # The color scale sits next to the labels, markers, heatmap and region labels of its side and may need
             # more room than they do
             content = side.fixed_depth + n_rows * row_depth
-            return max(content, self._color_bar_size(side.heatmap.legend_title).dv)
+            return max(content, self._right_column_depth(side.heatmap))
 
         def total_depth(row_depth: float) -> float:
             return empty_sides + sum(
@@ -599,6 +610,18 @@ class _Layout:
         bar_size = self._color_bar_size(heatmap.legend_title)
         box_inner = label_inner
         box_outer = label_inner + sign * side.depth
+        if heatmap.side == self.group_legend_side:
+            # The legend of the group colors takes the outer end of the column, the color scale the rest
+            legend_extent = self.group_legend_extent
+            self.canvas.text(
+                style.length - TEXT_PADDING - self.color_bar_du + legend_extent.du / 2,
+                box_outer - sign * legend_extent.dv / 2,
+                self.group_legend,
+                self.canvas.screen_horizontal,
+                align="left",
+                name="group-legend",
+            )
+            box_outer -= sign * (legend_extent.dv + TEXT_PADDING)
         self._draw_color_bar(
             heatmap,
             Box(
@@ -669,6 +692,13 @@ class _Layout:
         )
 
     # Color scales
+
+    def _right_column_depth(self, heatmap: _Heatmap) -> float:
+        """The depth needed next to the heatmap for its color scale and, possibly, the legend of the group colors."""
+        depth = self._color_bar_size(heatmap.legend_title).dv
+        if heatmap.side == self.group_legend_side:
+            depth += self.group_legend_extent.dv + TEXT_PADDING
+        return depth
 
     def _color_bar_size(self, title: str) -> TextExtent:
         """The room a color scale with its labels and title takes up."""

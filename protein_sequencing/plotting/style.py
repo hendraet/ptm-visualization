@@ -99,6 +99,15 @@ class GroupStyle:
 
 
 @dataclass(frozen=True)
+class GroupLegend:
+    """A legend of the colors of the groups, e.g. which color stands for which subtype when the groups are cell
+    lines. `entries` holds (name, color) pairs in the order they are listed."""
+
+    title: str
+    entries: tuple[tuple[str, str], ...]
+
+
+@dataclass(frozen=True)
 class OverviewConfig:
     # Distance between the sequence and the closest labels
     min_line_length: float = 20
@@ -108,11 +117,16 @@ class OverviewConfig:
 class BarConfig:
     """`groups` selects the groups of the result (in this order); None shows all of them.
     `bar_width` is the width of a bar relative to the space available per site. With `invert_side_b`, the bars below
-    the sequence grow towards it, so that both sides read like ordinary bar charts."""
+    the sequence grow towards it, so that both sides read like ordinary bar charts.
+    `group_colors` maps groups to the color of their name and their bars (other groups: black names, bars in the color
+    of the modification type); `group_legend` explains these colors next to the legend of the modification types.
+    """
 
     groups: tuple[str, ...] | None = None
     bar_width: float = 0.8
     invert_side_b: bool = True
+    group_colors: dict[str, str] = field(default_factory=dict)
+    group_legend: GroupLegend | None = None
 
 
 # Colors for groups without a configured color, the qualitative "Set1" palette
@@ -159,3 +173,5 @@ class DetailsConfig:
     ptm_marker_length: float = 25
     # Angle by which the region labels next to the heatmaps are turned
     region_label_angle: float = 0
+    # Explains the colors of the groups next to the legend of the modification types
+    group_legend: GroupLegend | None = None

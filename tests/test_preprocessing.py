@@ -58,6 +58,14 @@ def test_removal_of_the_initiator_methionine_is_a_cut_after_residue_1(simple):
     assert cleavages(simple, peptide(2, 5)) == [CleavageSite(1, 1)]
 
 
+def test_gfap_cut_after_the_initiator_methionine_is_reported_as_1():
+    gfap = protein("gfap")
+    # E2..R12 starts right after M1, so the protein was cut between M1 and E2 (the C-terminus is tryptic)
+    assert cleavages(gfap, "ERRRITSAARR") == [CleavageSite(1, 1)]
+    # M1..T7 still contains M1: only the cut after T7 is a cleavage, the protein's own start is not
+    assert cleavages(gfap, "MERRRIT") == [CleavageSite(7, 7)]
+
+
 def test_neighbouring_cleavages_are_merged(simple):
     # Cuts after A2, G3 and S4
     assert cleavages(simple, peptide(3, 9), peptide(4, 9), peptide(5, 9)) == [

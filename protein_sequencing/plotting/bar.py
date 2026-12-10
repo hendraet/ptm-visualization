@@ -1,8 +1,9 @@
 """Bar plot: for every group of samples, the fraction of samples in which each modification site was detected.
 
-The sites of each side get one slot each, next to each other, in a block placed as close as possible to the sites
-on the sequence. Leader lines connect the sites with the labels of their slots; they run parallel to the sequence on
-different levels so that they do not cross (see label_placement.assign_line_levels). Beyond the labels, every group
+The sites of each side get one slot each, spread evenly over the whole length of the plot after the axis labels, so
+that the bars use all of the room there is (a bar is at most MAX_SLOT_WIDTH font sizes wide, though). Leader lines
+connect the sites with the labels of their slots; they run parallel to the sequence on different levels so that they
+do not cross (see label_placement.assign_line_levels). Beyond the labels, every group
 gets a panel with a bar per slot, the panels of both sides being equally deep. Before the sequence (u < `left`) are
 the axis labels of the panels and the legend, which is placed between the panels if it fits there.
 
@@ -41,7 +42,7 @@ from protein_sequencing.protein import Protein
 from protein_sequencing.regions import RegionSpan
 from protein_sequencing.text import line_height
 
-# A slot is at most this many font sizes wide, so that a few sites do not get huge bars
+# A bar takes up at most this many font sizes (times BarConfig.bar_width), so that a few sites do not get huge bars
 MAX_SLOT_WIDTH = 4
 # Leader lines: distance of the lowest level from the sequence, spacing between levels, space before the labels
 LINE_STEM_BASE = 4
@@ -66,6 +67,9 @@ class _Side:
     slots: list[float]
     levels: dict[int, int]
     label_depth: float
+    # Distance between the centers of neighbouring slots, and the width of the bars (before BarConfig.bar_width)
+    pitch: float
+    slot_width: float
 
     @property
     def sign(self) -> int:
@@ -77,7 +81,7 @@ class _Layout:
     left: float
     track: SequenceTrack
     sides: list[_Side]
-    slot_width: float
+    slot_end: float
     level_spacing: float
     lines_depth: float
     panel_starts: dict[Side, float]
@@ -135,7 +139,7 @@ def create_bar_plot(
         for side in Side
     }
 
-    legend = legend_text(relevant, style)
+    legend = legend_text(relevant, style, config.group_legend)
     legend_extent = (
         canvas.text_extent(legend, canvas.screen_horizontal) if legend else None
     )
@@ -154,7 +158,6 @@ def create_bar_plot(
 
     for side in layout.sides:
         _draw_leader_lines_and_labels(canvas, layout, side, style)
-        block_end = side.slots[-1] + layout.slot_width / 2
         for index, group in enumerate(groups):
             inner = layout.panel_starts[side.side] + side.sign * index * (
                 layout.panel_length + layout.panel_gap
@@ -172,7 +175,6 @@ def create_bar_plot(
                 group,
                 zero,
                 full,
-                block_end,
                 frequencies.loc[group],
             )
 
@@ -269,15 +271,7 @@ def _layout_with_left(
     left: float,
 ) -> _Layout:
     slot_area = (left, style.length - TEXT_PADDING)
-    n_slots = max(len(sites) for sites in by_side.values())
-    slot_width = min(
-        MAX_SLOT_WIDTH * style.font_size,
-        (slot_area[1] - slot_area[0]) / max(n_slots, 1),
-    )
-    if n_slots and slot_width < canvas.text_extent("X", Direction.V).du + 1:
-        raise PlotTooSmallError(
-            f"Too many modification sites ({n_slots}) on one side of the sequence to fit a bar for each of them."
-        )
+    min_pitch = canvas.text_extent("X", Direction.V).du + 1
 
     # Positions along the sequence do not depend on where the sequence is placed across it
     track = make_track(canvas, protein, spans, style, u0=left, u1=style.length, v=0)
@@ -286,19 +280,23 @@ def _layout_with_left(
         if not sites:
             continue
         anchors = [track.u_of(site.position) for site in sites]
-        block_length = len(sites) * slot_width
-        center = sum(anchors) / len(anchors)
-        start = min(
-            max(center - block_length / 2, slot_area[0]), slot_area[1] - block_length
-        )
-        slots = [start + (i + 0.5) * slot_width for i in range(len(sites))]
+        pitch = (slot_area[1] - slot_area[0]) / len(sites)
+        if pitch < min_pitch:
+            raise PlotTooSmallError(
+                f"Too many modification sites ({len(sites)}) on one side of the sequence to fit a bar for each of "
+                f"them."
+            )
+        slots = [slot_area[0] + (i + 0.5) * pitch for i in range(len(sites))]
         levels = assign_line_levels(
             [(i, anchor, slot) for i, (anchor, slot) in enumerate(zip(anchors, slots))]
         )
         label_depth = max(
             canvas.text_extent(site.label, Direction.V).dv for site in sites
         )
-        sides.append(_Side(side, sites, anchors, slots, levels, label_depth))
+        slot_width = min(MAX_SLOT_WIDTH * style.font_size, pitch)
+        sides.append(
+            _Side(side, sites, anchors, slots, levels, label_depth, pitch, slot_width)
+        )
 
     max_level = max(
         (level for side in sides for level in side.levels.values()), default=0
@@ -352,7 +350,7 @@ def _layout_with_left(
         left=left,
         track=track,
         sides=sides,
-        slot_width=slot_width,
+        slot_end=slot_area[1],
         level_spacing=level_spacing,
         lines_depth=lines_depth,
         panel_starts={side.side: v + side.sign * inner[side.side] for side in sides},
@@ -406,7 +404,6 @@ def _draw_panel(
     group: str,
     zero: float,
     full: float,
-    block_end: float,
     frequencies: pd.Series,
 ) -> None:
     def v_of(value: float) -> float:
@@ -414,7 +411,7 @@ def _draw_panel(
 
     for value in GRID_VALUES:
         canvas.polyline(
-            [(layout.left, v_of(value)), (block_end, v_of(value))],
+            [(layout.left, v_of(value)), (layout.slot_end, v_of(value))],
             color=GRID_COLOR,
             name="grid-line",
         )
@@ -445,10 +442,12 @@ def _draw_panel(
         (zero + full) / 2,
         group,
         Direction.V,
+        color=config.group_colors.get(group, "black"),
         name="group-label",
     )
 
-    bar_half = layout.slot_width * config.bar_width / 2
+    group_color = config.group_colors.get(group)
+    bar_half = side.slot_width * config.bar_width / 2
     for site, slot in zip(side.sites, side.slots):
         frequency = float(frequencies[site])
         if frequency > 0:
@@ -459,7 +458,7 @@ def _draw_panel(
                     slot + bar_half,
                     max(zero, v_of(frequency)),
                 ),
-                fill=style.style_of(site).color,
+                fill=group_color or style.style_of(site).color,
                 line_color=BAR_OUTLINE_COLOR,
                 name="bar",
             )
